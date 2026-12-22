@@ -36,6 +36,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .nb { white-space: nowrap }   /* 사파리가 0.015초를 두 줄로 가르지 않게 */
 .film.on .go { display: none }
 .film.on.wait .go { display: block; pointer-events: none }
+.film canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
 .film.end .go { left: auto; right: clamp(16px, 4vw, 64px) }   /* 끝난 화면의 왼쪽 아래에는 최종 결과가 있다 */
 
 /* 시간 차 = 재생 막대 */
@@ -172,7 +173,7 @@ for (const [t, n] of D.passes) {
 }
 let shown = -1;
 function draw() {
-  const t = Math.min(v.currentTime, 30), g = D.gap[Math.min(Math.round(t * D.rate), D.gap.length - 1)], n = g > 0 ? 17 : 88;
+  const t = Math.min(hold ?? v.currentTime, 30), g = D.gap[Math.min(Math.round(t * D.rate), D.gap.length - 1)], n = g > 0 ? 17 : 88;
   $('now').style.left = t / 30 * 100 + '%';
   if (Math.abs(t - shown) > .04 || shown < 0) {
     shown = t; $('t').textContent = t.toFixed(1) + '초';
@@ -181,17 +182,34 @@ function draw() {
     gap.setAttribute('aria-valuenow', t.toFixed(1)); gap.setAttribute('aria-valuetext', `${t.toFixed(1)}초, ${n}번이 ${Math.abs(g).toFixed(3)}초 앞섬`);
   }
 }
-let last = -1, since = 0;
+let last = -1, since = 0, ran = 0, dry = 0, loop = 0, hold = null;
 function tick(now = performance.now()) {
   draw();
-  if (v.currentTime !== last) { last = v.currentTime; since = now; film.classList.remove('wait') }
-  else if (now - since > 400 && !v.paused && !v.ended) { film.classList.add('wait'); $('go').textContent = '불러오는 중' }   // 0.4초 넘게 멈춰 있으면 알린다
-  if (!v.paused && !v.ended) requestAnimationFrame(tick); else film.classList.remove('wait');
+  if (v.currentTime !== last && hold === null) { ran += Math.min(now - since, 50); last = v.currentTime; since = now; film.classList.remove('wait') }
+  else if (now - since > 400 && !v.paused && !v.ended) {                          // 0.4초 넘게 멈추면 알린다
+    const empty = ran > 300 && !v.seeking && v.readyState < 3 && ahead() < 3;      // 잘 가다가 받아 둔 것이 떨어졌다
+    if (empty && !film.classList.contains('wait')) dry++;
+    film.classList.add('wait'); $('go').textContent = '불러오는 중';
+    if (empty && (now - since > 800 || dry > 2)) lighten();
+  }
+  if (!v.paused && !v.ended) loop = requestAnimationFrame(tick); else film.classList.remove('wait');
 }
-function seek(t) { v.currentTime = Math.max(0, Math.min(29.98, t)); draw() }
+function ahead() { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + .1 && v.buffered.end(i) >= v.currentTime) return v.buffered.end(i) - v.currentTime; return 0 }
+// 회선이 못 따라오면 한 단계 가벼운 판으로 그 자리에서 이어 간다. 바뀌는 동안은 멈춘 그림을 그대로 둔다
+function lighten() {
+  const now = v.currentSrc.match(/last-lap-([\w-]+)\.mp4/)?.[1], next = { hevc: 'hevc-12m', 'hevc-12m': '720', 1080: '720' }[now], t = v.currentTime, still = document.createElement('canvas');
+  if (!next) return;
+  still.width = 1280; still.height = 720; still.getContext('2d').drawImage(v, 0, 0, 1280, 720); v.after(still); hold = t; ran = dry = 0;
+  const done = () => { hold = null; still.remove() };
+  v.removeAttribute('poster'); v.src = `media/last-lap-${next}.mp4`;
+  v.addEventListener('loadedmetadata', () => { v.currentTime = hold; v.addEventListener('seeked', done, { once: true }) }, { once: true });
+  v.play().catch(e => { if (e.name === 'NotAllowedError') { done(); film.classList.remove('on', 'wait'); $('go').textContent = '재생' } });
+}
+function seek(t) { t = Math.max(0, Math.min(29.98, t)); if (hold !== null) hold = t; v.currentTime = t; draw() }
 const toggle = () => v.paused ? v.play() : v.pause();
 $('go').addEventListener('click', () => { if (v.ended) v.currentTime = 0; v.play() }); v.addEventListener('click', toggle);
-v.addEventListener('play', () => { film.classList.add('on'); film.classList.remove('end'); last = -1; tick() });
+v.addEventListener('play', () => { film.classList.add('on'); film.classList.remove('end'); cancelAnimationFrame(loop); last = -1; ran = 0; tick() });
+v.addEventListener('seeking', () => { ran = dry = 0 });
 v.addEventListener('seeked', () => { draw(); if (film.classList.contains('end') && !v.ended) $('go').textContent = '재생' });
 v.addEventListener('error', () => {                                             // HEVC 를 고른 브라우저가 끝내 풀지 못하면 H.264 로 다시 연다
   const at = v.currentTime, hevc = [...v.querySelectorAll('source')].filter(s => s.type.includes('hvc1'));

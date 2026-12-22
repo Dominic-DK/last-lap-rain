@@ -34,6 +34,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .go::before, .plate::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--paint); transform: skewX(-14deg) }
 .go:hover::before { background: #fff }
 .film.on .go { display: none }
+.film.end .go { left: auto; right: clamp(16px, 4vw, 64px) }   /* 끝난 화면의 왼쪽 아래에는 최종 결과가 있다 */
 
 /* 시간 차 = 재생 막대 */
 .deck { width: min(100%, calc((100svh - 150px) * 16 / 9)); min-width: min(100%, 640px); margin: 0 auto; padding: 10px clamp(12px, 1.4vw, 22px) 0 }
@@ -182,13 +183,13 @@ function tick() { draw(); if (!v.paused && !v.ended) requestAnimationFrame(tick)
 function seek(t) { v.currentTime = Math.max(0, Math.min(29.98, t)); draw() }
 const toggle = () => v.paused ? v.play() : v.pause();
 $('go').addEventListener('click', () => { if (v.ended) v.currentTime = 0; v.play() }); v.addEventListener('click', toggle);
-v.addEventListener('play', () => { film.classList.add('on'); tick() });
-v.addEventListener('seeked', draw);
+v.addEventListener('play', () => { film.classList.add('on'); film.classList.remove('end'); tick() });
+v.addEventListener('seeked', () => { draw(); if (film.classList.contains('end') && !v.ended) $('go').textContent = '재생' });
 v.addEventListener('error', () => {                                             // HEVC 를 고른 브라우저가 끝내 풀지 못하면 H.264 로 다시 연다
   const at = v.currentTime, hevc = [...v.querySelectorAll('source')].filter(s => s.type.includes('hvc1'));
   if (hevc.length) { hevc.forEach(s => s.remove()); v.load(); v.currentTime = at; if (film.classList.contains('on')) v.play() }
 });
-v.addEventListener('ended', () => { film.classList.remove('on'); $('go').textContent = '다시 보기' });
+v.addEventListener('ended', () => { film.classList.remove('on'); film.classList.add('end'); $('go').textContent = '다시 보기' });
 let drag = false; const at = e => { const r = gap.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * 30) };
 gap.addEventListener('pointerdown', e => { drag = true; gap.setPointerCapture(e.pointerId); at(e) });
 gap.addEventListener('pointermove', e => drag && at(e)); for (const k of ['pointerup', 'pointercancel']) gap.addEventListener(k, () => drag = false);
